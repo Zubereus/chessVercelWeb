@@ -1013,10 +1013,13 @@ function renderAiSummary(state, elements) {
     return;
   }
   const result = state.lastAi;
-  const work = result.node_count !== undefined
-    ? `${result.node_count.toLocaleString()} nodes · depth ${result.depth_completed}`
-    : `${result.iteration_count} iterations`;
-  elements.lastAi.textContent = `${result.color} · ${algorithmName(result.algorithm)} · ${result.move.from}–${result.move.to} · ${result.evaluation} cp · ${work} · ${result.time_seconds}s`;
+  const work = result.source === "book"
+    ? "opening book"
+    : result.node_count !== undefined
+      ? `${result.node_count.toLocaleString()} nodes · depth ${result.depth_completed}`
+      : `${result.iteration_count.toLocaleString()} iterations`;
+  const elapsed = result.time_seconds === undefined ? "" : ` · ${result.time_seconds}s`;
+  elements.lastAi.textContent = `${result.color} · ${algorithmName(result.algorithm)} · ${result.move.from}–${result.move.to} · ${result.evaluation} cp · ${work}${elapsed}`;
 }
 
 // Return a readable algorithm label for controls and the result summary.

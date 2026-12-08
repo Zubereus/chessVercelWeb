@@ -20,6 +20,7 @@ from src.chess_replicated.chess_board import (
 )
 from src.chess_replicated.enum_chess import MoveType, PieceType, Team
 from src.chess_replicated.evaluator import Evaluator
+from api.opening_book import BOOK_MAX_PLIES, get_book_move
 
 
 # Keep every request limit together. Four seconds leaves six seconds for request
@@ -275,21 +276,45 @@ def new_game_response(payload):
 
 
 def build_ai_response(payload):
-    """Choose a bounded AI move and return its evaluation, work count, and new status."""
+    """Return a book move immediately or use the requested bounded search."""
     start_position, moves = parse_request(payload, require_game_state=True)
     algorithm = payload.get("algorithm")
     if algorithm not in ("alphabeta", "mcts"):
         raise ValueError("algorithm must be 'alphabeta' or 'mcts'.")
+    book_max_plies = payload.get("book_max_plies", BOOK_MAX_PLIES)
+    if type(book_max_plies) is not int or not 0 <= book_max_plies <= MAX_MOVES_IN_REQUEST:
+        raise ValueError(f"book_max_plies must be an integer from 0 to {MAX_MOVES_IN_REQUEST}.")
+    if algorithm == "alphabeta":
+        depth = payload.get("depth", 2)
+        if type(depth) is not int or not 1 <= depth <= MAX_DEPTH:
+            raise ValueError(f"depth must be an integer from 1 to {MAX_DEPTH}.")
+    else:
+        iterations = payload.get("mcts_iterations", 100)
+        if type(iterations) is not int or not 1 <= iterations <= MAX_MCTS_ITERATIONS:
+            raise ValueError(
+                f"mcts_iterations must be an integer from 1 to {MAX_MCTS_ITERATIONS}."
+            )
     board, position_counts = rebuild_game(start_position, moves)
     before_status = game_status(board, position_counts)
     if before_status["status"] in ("checkmate", "stalemate", "draw"):
         raise ValueError("The game is over; there is no AI move to make.")
 
     started = time.perf_counter()
+    book_move = get_book_move(board) if len(moves) < book_max_plies else None
+    if book_move is not None:
+        move_data = legal_move_data(book_move)
+        board.makeMove(book_move)
+        position_counts[board.getHash()] += 1
+        return {
+            "move": move_data,
+            "source": "book",
+            "start_position": start_position,
+            "moves": moves + [move_data],
+            "evaluation": Evaluator.evaluate_white(board),
+            "game": game_status(board, position_counts),
+        }
+
     if algorithm == "alphabeta":
-        depth = payload.get("depth", 2)
-        if type(depth) is not int or not 1 <= depth <= MAX_DEPTH:
-            raise ValueError(f"depth must be an integer from 1 to {MAX_DEPTH}.")
         ai = AIThinkTank(board)
         move_id, _, depth_completed, node_count, _ = ai.think_on(
             deepcopy(board), depth, AI_TIME_LIMIT_SECONDS, history=dict(position_counts)
@@ -298,11 +323,6 @@ def build_ai_response(payload):
         work_count = node_count
         extra = {"depth_completed": depth_completed, "node_count": node_count}
     else:
-        iterations = payload.get("mcts_iterations", 100)
-        if type(iterations) is not int or not 1 <= iterations <= MAX_MCTS_ITERATIONS:
-            raise ValueError(
-                f"mcts_iterations must be an integer from 1 to {MAX_MCTS_ITERATIONS}."
-            )
         ai = AIThinkTank(board)
         searched_move = mcts_search(
             board, board.turn, iterations=iterations, exploration=0.3, rollout_depth=2
@@ -311,14 +331,15 @@ def build_ai_response(payload):
         work_count = iterations
         extra = {"iteration_count": iterations}
 
-    elapsed = time.perf_counter() - started
     if move is None:
         raise ValueError("The selected algorithm did not return a legal move.")
     move_data = legal_move_data(move)
     board.makeMove(move)
     position_counts[board.getHash()] += 1
+    elapsed = time.perf_counter() - started
     result = {
         "move": move_data,
+        "source": "search",
         "start_position": start_position,
         "moves": moves + [move_data],
         "evaluation": Evaluator.evaluate_white(board),
