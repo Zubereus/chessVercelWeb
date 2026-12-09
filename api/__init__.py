@@ -28,7 +28,7 @@ from api.opening_book import BOOK_MAX_PLIES, get_book_move
 # seconds for request parsing, replay, and response writing around the search budget.
 MAX_DEPTH = 8  # Reject deeper Alpha-Beta requests; the search also has a time cap.
 MAX_MCTS_ITERATIONS = 500  # Bound MCTS work because its interface has no time limit.
-AI_TIME_LIMIT_SECONDS = 30.0  # Search budget; Vercel allows up to 45 seconds total.
+AI_TIME_LIMIT_SECONDS = 45.0  # Search budget; Vercel allows up to 60 seconds total.
 MAX_MOVES_IN_REQUEST = 400  # Keep replay work and request payloads bounded.
 MAX_REQUEST_BYTES = 65536  # Reject oversized JSON bodies before decoding them.
 MAX_CUSTOM_PIECES = 32  # Match the normal maximum number of chess pieces.
