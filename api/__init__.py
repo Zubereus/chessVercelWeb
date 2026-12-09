@@ -24,11 +24,11 @@ from src.chess_replicated.evaluator import Evaluator
 from api.opening_book import BOOK_MAX_PLIES, get_book_move
 
 
-# Keep every request limit together. The API function allows ten extra seconds
-# for request parsing, replay, and response writing around the search budget.
+# Keep every request limit together. The API function leaves ten extra
+# seconds for request parsing, replay, and response writing around the search budget.
 MAX_DEPTH = 8  # Reject deeper Alpha-Beta requests; the search also has a time cap.
 MAX_MCTS_ITERATIONS = 500  # Bound MCTS work because its interface has no time limit.
-AI_TIME_LIMIT_SECONDS = 10.0  # Leave response overhead within the 20-second function limit.
+AI_TIME_LIMIT_SECONDS = 15.0  # Search budget; Vercel allows up to 25 seconds total.
 MAX_MOVES_IN_REQUEST = 400  # Keep replay work and request payloads bounded.
 MAX_REQUEST_BYTES = 65536  # Reject oversized JSON bodies before decoding them.
 MAX_CUSTOM_PIECES = 32  # Match the normal maximum number of chess pieces.
