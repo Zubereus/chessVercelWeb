@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler
 
 from src.algorithm.MCTS_algo.MCTS import mcts_search
 from src.chess_replicated.ai_thinking import AIThinkTank
+from src.chess_replicated.alphabeta_fast import DEFAULT_SEARCH_CONFIG
 from src.chess_replicated.chess_board import (
     Bishop,
     Board,
@@ -317,7 +318,8 @@ def build_ai_response(payload):
     if algorithm == "alphabeta":
         ai = AIThinkTank(board)
         move_id, _, depth_completed, node_count, _ = ai.think_on(
-            deepcopy(board), depth, AI_TIME_LIMIT_SECONDS, history=dict(position_counts)
+            deepcopy(board), depth, AI_TIME_LIMIT_SECONDS,
+            history=dict(position_counts), search_config=DEFAULT_SEARCH_CONFIG,
         )
         move = ai.find_real_move(move_id)
         work_count = node_count

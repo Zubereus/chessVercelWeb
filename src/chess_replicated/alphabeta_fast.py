@@ -1,4 +1,5 @@
 import time
+from dataclasses import dataclass
 from .enum_chess import MoveType, PieceType
 from .evaluator import Evaluator
 from .hashentry import EntryType, HashEntry
@@ -18,6 +19,20 @@ MATE_BOUND = MATE - 1000          # any |score| above this is "mate in N plies"
 MAX_PLY = 64
 QSEARCH_LIMIT = 6                 # extra capture-only plies after the nominal depth
 ALL_FEATURES = frozenset({"qsearch", "mateply", "draws", "killers", "pvs", "checkext"})
+
+
+@dataclass(frozen=True)
+class SearchConfig:
+    """Toggle search enhancements while preserving today's defaults."""
+
+    use_mvv_lva: bool = True
+    use_iterative_deepening: bool = True
+    use_quiescence: bool = True
+    use_tt: bool = True
+    use_killers: bool = True
+
+
+DEFAULT_SEARCH_CONFIG = SearchConfig()
 
 
 def _is_promotion(move):
@@ -75,11 +90,13 @@ class FastNegaMax:
       checkext  search one ply deeper when in check
     """
 
-    def __init__(self, board, transposition_table=None, best_moves=None, history=None, features=ALL_FEATURES):
+    def __init__(self, board, transposition_table=None, best_moves=None, history=None,
+                 features=ALL_FEATURES, search_config=DEFAULT_SEARCH_CONFIG):
         self.board = board
         self.tt = transposition_table if transposition_table is not None else {}
         self.best_moves = best_moves if best_moves is not None else {}
         self.features = frozenset(features)
+        self.search_config = search_config
         self.seen = dict(history or {})           # position hash -> times seen in the game / current path
         self.killers = [[None, None] for _ in range(MAX_PLY + 8)]
         self.history_scores = {}
@@ -101,13 +118,19 @@ class FastNegaMax:
         root_moves.sort(key=self._root_key(root_key), reverse=True)
 
         best_move, best_score, done = None, 0, 0
-        for depth in range(1, max_depth + 1):
+        depths = (
+            range(1, max_depth + 1)
+            if self.search_config.use_iterative_deepening
+            else (max_depth,)
+        )
+        for depth in depths:
             try:
                 move, score = self._search_root(root_moves, depth)
             except SearchTimeout:
                 break
             best_move, best_score, done = move, score, depth
-            root_moves.sort(key=lambda m: m is not move)    # best move first in the next iteration
+            if self.search_config.use_iterative_deepening:
+                root_moves.sort(key=lambda m: m is not move)    # try the previous best first
             if abs(score) > MATE_BOUND:                      # forced mate found: deeper search adds nothing
                 break
         if best_move is None:
@@ -116,8 +139,11 @@ class FastNegaMax:
 
     # ---------- internals ----------
     def _root_key(self, key):
-        remembered = self.best_moves.get(key)
-        return lambda m: (m.getId() == remembered, _tactical_key(m))
+        remembered = self.best_moves.get(key) if self.search_config.use_tt else None
+        return lambda move: (
+            move.getId() == remembered,
+            _tactical_key(move) if self.search_config.use_mvv_lva else 0,
+        )
 
     def _search_root(self, root_moves, depth):
         board = self.board
@@ -133,7 +159,8 @@ class FastNegaMax:
             board.undoMove()
             if score > alpha:
                 alpha, best_move = score, move
-        self.best_moves[board.getHash()] = best_move.getId()
+        if self.search_config.use_tt:
+            self.best_moves[board.getHash()] = best_move.getId()
         return best_move, alpha
 
     def _check_time(self):
@@ -162,16 +189,18 @@ class FastNegaMax:
 
         def key(move):
             move_id = move.getId()
-            if move_id == tt_id:
+            if self.search_config.use_tt and move_id == tt_id:
                 return 10 ** 7
             tactical = _tactical_key(move)
-            if move.isAttackingMove() or _is_promotion(move) or move.getType() == MoveType.ENPASSENT:
+            if self.search_config.use_mvv_lva and (
+                move.isAttackingMove() or _is_promotion(move) or move.getType() == MoveType.ENPASSENT
+            ):
                 return 10 ** 6 + tactical
-            if move_id == killers[0]:
+            if self.search_config.use_killers and move_id == killers[0]:
                 return 10 ** 5 + 2
-            if move_id == killers[1]:
+            if self.search_config.use_killers and move_id == killers[1]:
                 return 10 ** 5 + 1
-            return self._quiet_score(move)
+            return self._quiet_score(move) if self.search_config.use_killers else 0
 
         return sorted(moves, key=key, reverse=True)
 
@@ -197,7 +226,7 @@ class FastNegaMax:
             return 0
 
         alpha_orig = alpha
-        entry = self.tt.get(key)
+        entry = self.tt.get(key) if self.search_config.use_tt else None
         if entry is not None and entry.getDepth() >= depth:
             score = _mate_from_tt(entry.getScore(), ply)
             if entry.getType() == EntryType.EXACT:
@@ -213,7 +242,8 @@ class FastNegaMax:
         if in_check and "checkext" in features and ply < MAX_PLY:
             depth = depth + 1
         if depth <= 0:
-            return self._quiesce(ply, alpha, beta, 0) if "qsearch" in features else Evaluator.evaluate(board)
+            use_qsearch = self.search_config.use_quiescence and "qsearch" in features
+            return self._quiesce(ply, alpha, beta, 0) if use_qsearch else Evaluator.evaluate(board)
 
         moves = board.getAllLegalMove(board.turn)
         if not moves:
@@ -221,7 +251,8 @@ class FastNegaMax:
         if "draws" in features and board.halfmove_clock >= 100:
             return 0
 
-        moves = self._ordered(moves, min(ply, MAX_PLY), self.best_moves.get(key))
+        tt_move = self.best_moves.get(key) if self.search_config.use_tt else None
+        moves = self._ordered(moves, min(ply, MAX_PLY), tt_move)
         self.seen[key] = self.seen.get(key, 0) + 1
         best_score, best_move = -_INF, None
         for index, move in enumerate(moves):
@@ -237,7 +268,7 @@ class FastNegaMax:
                 best_score, best_move = score, move
             alpha = max(alpha, score)
             if alpha >= beta:
-                if "killers" in features:
+                if self.search_config.use_killers and "killers" in features:
                     self._store_cutoff(move, depth, min(ply, MAX_PLY))
                 break
         self.seen[key] = self.seen[key] - 1
@@ -248,8 +279,11 @@ class FastNegaMax:
             entry_type = EntryType.LOWER_BOUND
         else:
             entry_type = EntryType.EXACT
-        self.tt[key] = HashEntry(_mate_to_tt(best_score, ply), depth, entry_type)
-        if best_move is not None:
+        if self.search_config.use_tt:
+            previous = self.tt.get(key)
+            if previous is None or depth >= previous.getDepth():
+                self.tt[key] = HashEntry(_mate_to_tt(best_score, ply), depth, entry_type)
+        if self.search_config.use_tt and best_move is not None:
             self.best_moves[key] = best_move.getId()
         return best_score
 

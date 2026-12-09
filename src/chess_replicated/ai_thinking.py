@@ -1,5 +1,11 @@
 import time
-from .alphabeta_fast import ALL_FEATURES, FastNegaMax, _move_id
+from .alphabeta_fast import (
+    ALL_FEATURES,
+    DEFAULT_SEARCH_CONFIG,
+    FastNegaMax,
+    SearchConfig,
+    _move_id,
+)
 
 
 class AIThinkTank:
@@ -22,7 +28,8 @@ class AIThinkTank:
         self._nodes = 0
         self._depth_done = 0
 
-    def think_on(self, work_board, depth, time_limit=None, history=None, features=ALL_FEATURES):
+    def think_on(self, work_board, depth, time_limit=None, history=None,
+                 features=ALL_FEATURES, search_config=DEFAULT_SEARCH_CONFIG):
         """
         Search `work_board` (a private copy; safe to call from a worker thread).
         `history` maps position hash -> times that position has occurred in the game, so the
@@ -34,7 +41,14 @@ class AIThinkTank:
             self.transposition_table.clear()
             self.best_moves.clear()
         started = time.time()
-        engine = FastNegaMax(work_board, self.transposition_table, self.best_moves, history, features)
+        engine = FastNegaMax(
+            work_board,
+            self.transposition_table,
+            self.best_moves,
+            history,
+            features,
+            search_config,
+        )
         move, score, done = engine.search(depth, time_limit)
         self._nodes, self._last_score, self._depth_done = engine.node_count, score, done
         move_id = None if move is None else _move_id(move)
@@ -51,10 +65,14 @@ class AIThinkTank:
             None,
         )
 
-    def think(self, depth, time_limit=None, history=None):
+    def think(self, depth, time_limit=None, history=None,
+              search_config=DEFAULT_SEARCH_CONFIG):
         """Synchronous version. Returns (best_move, best_score) like before."""
         from copy import deepcopy
-        move_id, score, _, _, _ = self.think_on(deepcopy(self.board), depth, time_limit, history)
+        move_id, score, _, _, _ = self.think_on(
+            deepcopy(self.board), depth, time_limit, history,
+            search_config=search_config,
+        )
         return self.find_real_move(move_id), score
 
     def get_node_count(self):
