@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/ai-move.py": {
-      "maxDuration": 25
+      "maxDuration": 30
     }
   }
 }
